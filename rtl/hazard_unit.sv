@@ -58,21 +58,21 @@ module hazard_unit import rv32i_pkg::*; (
     fwd_a_sel = 2'b00;
     fwd_b_sel = 2'b00;
 
-  // MUX A selection
-  if(exmem_rd_addr_valid && (idex_rs1_addr == exmem_rd_addr)) begin
+    // MUX A selection
+    if (exmem_rd_addr_valid && (idex_rs1_addr == exmem_rd_addr)) begin
       fwd_a_sel = 2'b01;  
-  end 
-  else if (memwb_rd_addr_valid && (idex_rs1_addr == memwb_rd_addr)) begin
-    fwd_a_sel = 2'b10;
-  end
+    end 
+    else if (memwb_rd_addr_valid && (idex_rs1_addr == memwb_rd_addr)) begin
+      fwd_a_sel = 2'b10;
+    end
 
-  // MUX B selection
-  if(exmem_rd_addr_valid && (idex_rs2_addr == exmem_rd_addr)) begin
+    // MUX B selection
+    if (exmem_rd_addr_valid && (idex_rs2_addr == exmem_rd_addr)) begin
       fwd_b_sel = 2'b01;  
-  end 
-  else if (memwb_rd_addr_valid && (idex_rs2_addr == memwb_rd_addr)) begin
-    fwd_b_sel = 2'b10;
-  end
+    end 
+    else if (memwb_rd_addr_valid && (idex_rs2_addr == memwb_rd_addr)) begin
+      fwd_b_sel = 2'b10;
+    end
 
   end
 
