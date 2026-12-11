@@ -1,0 +1,20 @@
+[dumpfile] "dump.vcd"
+@28
+TOP.tb_core.dut.clk
+@22
+TOP.tb_core.dut.if_pc[31:0]
+@28
+TOP.tb_core.dut.if_pred_taken
+@22
+TOP.tb_core.dut.bp_pred_target[31:0]
+TOP.tb_core.dut.idex_pc_q[31:0]
+@28
+TOP.tb_core.dut.branch_ex
+TOP.tb_core.dut.idex_pred_taken_q
+TOP.tb_core.dut.jump_taken_ex
+TOP.tb_core.dut.mispredict_ex
+@22
+TOP.tb_core.dut.redirect_target_ex[31:0]
+@28
+TOP.tb_core.dut.ifid_valid_q
+TOP.tb_core.dut.idex_valid_q
