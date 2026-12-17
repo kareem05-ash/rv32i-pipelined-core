@@ -7,8 +7,13 @@
 // ============================================================
 module core_top import rv32i_pkg::*; (
     input logic clk,
-    input logic rst_n
+    input logic rst_n,
+    input logic static_pred   // Phase 2: 1 = static not-taken, 0 = BHT+BTB
 );
+
+  // Phase 2: trap handler address. Must match --trap-vector passed
+  // to sw/golden_model.py (via sw/run_test.py --trap-vector 0x100).
+  localparam logic [31:0] TRAP_VECTOR = 32'h0000_0100;
 
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
@@ -16,12 +21,43 @@ module core_top import rv32i_pkg::*; (
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
 
+  // Phase 2: one redirect path for both control flow and traps.
+  //   redirect_ex        = taken branch/jump  OR  exception in EX
+  //   redirect_target_ex = TRAP_VECTOR on exception, else jump target
+  logic        exc_ex, misaligned_ex;
+  logic        redirect_ex;
+  logic [31:0] redirect_target_ex;
+
+  // Phase 2: branch prediction
+  logic        bp_pred_taken, if_pred_taken;
+  logic [31:0] bp_pred_target;
+  logic        mispredict_ex;     // control-flow redirect needed from EX
+  logic        branch_ex;         // a valid conditional branch is in EX
+  logic [31:0] correct_next_pc_ex, predicted_next_pc_ex;
+
+  // Static mode simply ignores the predictor (always not-taken)
+  assign if_pred_taken = bp_pred_taken && !static_pred;
+
+  branch_predictor #(.ENTRIES(64)) bp_inst (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .fetch_pc     (if_pc),
+      .pred_taken   (bp_pred_taken),
+      .pred_target  (bp_pred_target),
+      .update_en    (branch_ex),
+      .update_pc    (idex_pc_q),
+      .update_taken (jump_taken_ex),
+      .update_target(jump_target_ex)
+  );
+
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (jump_taken_ex),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_ex),
+      .pc_jump_target(redirect_target_ex),
+      .pred_taken    (if_pred_taken),
+      .pred_target   (bp_pred_target),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -29,20 +65,28 @@ module core_top import rv32i_pkg::*; (
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
   logic [31:0] ifid_pc_q, ifid_instr_q;
+  logic        ifid_pred_taken_q;
+  logic [31:0] ifid_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
-    end else if (jump_taken_ex) begin
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
+    end else if (redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (!stall_id) begin
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
       ifid_instr_q <= if_instr;
+      ifid_pred_taken_q  <= if_pred_taken;
+      ifid_pred_target_q <= bp_pred_target;
     end
   end
 
@@ -75,6 +119,8 @@ module core_top import rv32i_pkg::*; (
   logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
+  logic        idex_pred_taken_q;
+  logic [31:0] idex_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -87,7 +133,9 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
-    end else if (jump_taken_ex || bubble_ex) begin
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
+    end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -97,6 +145,8 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else begin
       idex_valid_q    <= ifid_valid_q;
       idex_ctrl_q     <= ifid_valid_q ? id_ctrl : '0;
@@ -107,6 +157,8 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= id_rs1_addr;
       idex_rs2_addr_q <= id_rs2_addr;
       idex_rd_addr_q  <= id_rd_addr;
+      idex_pred_taken_q  <= ifid_pred_taken_q;
+      idex_pred_target_q <= ifid_pred_target_q;
     end
   end
 
@@ -135,6 +187,42 @@ module core_top import rv32i_pkg::*; (
       .jump_taken    (jump_taken_ex)
   );
 
+  // ============== Phase 2: precise exceptions (taken in EX) ==============
+  // illegal / ECALL were flagged in ID; misaligned load/store is detected
+  // here from the effective address (ALU result) and the access size.
+  always_comb begin
+    misaligned_ex = 1'b0;
+    if (idex_ctrl_q.mem_read || idex_ctrl_q.mem_write) begin
+      unique case (idex_ctrl_q.mem_size)
+        2'b01:   misaligned_ex = ex_alu_result[0];           // half: 2-byte aligned
+        2'b10:   misaligned_ex = (ex_alu_result[1:0] != 2'b00); // word: 4-byte aligned
+        default: misaligned_ex = 1'b0;                       // byte: always aligned
+      endcase
+    end
+  end
+
+  // An EBREAK that is already in MEM or WB ends the program, so anything
+  // younger (e.g. empty memory fetched after it) must not raise a trap.
+  logic halt_ahead;
+  assign halt_ahead = (exmem_valid_q && exmem_ctrl_q.is_ebreak) ||
+                      (memwb_valid_q && memwb_ctrl_q.is_ebreak);
+
+  assign exc_ex = idex_valid_q && !halt_ahead &&
+                  (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || misaligned_ex);
+
+  // ============== Phase 2: misprediction check in EX ==============
+  // Compare where the front end WENT (prediction carried down the pipe)
+  // with where the program MUST go. Any mismatch = flush + redirect.
+  //   - branches: wrong direction or wrong target
+  //   - JAL/JALR: never predicted, so always redirect (same as before)
+  assign correct_next_pc_ex   = jump_taken_ex     ? jump_target_ex     : idex_pc_q + 32'd4;
+  assign predicted_next_pc_ex = idex_pred_taken_q ? idex_pred_target_q : idex_pc_q + 32'd4;
+  assign mispredict_ex = idex_valid_q && (correct_next_pc_ex != predicted_next_pc_ex);
+  assign branch_ex     = idex_valid_q && idex_ctrl_q.is_branch;
+
+  assign redirect_ex        = mispredict_ex || exc_ex;
+  assign redirect_target_ex = exc_ex ? TRAP_VECTOR : correct_next_pc_ex;
+
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -142,6 +230,15 @@ module core_top import rv32i_pkg::*; (
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      exmem_valid_q      <= 1'b0;
+      exmem_ctrl_q       <= '0;
+      exmem_alu_result_q <= 32'd0;
+      exmem_store_data_q <= 32'd0;
+      exmem_pc4_q        <= 32'd0;
+      exmem_rd_addr_q    <= 5'd0;
+    end else if (exc_ex) begin
+      // Faulting instruction becomes a bubble: no reg write, no store,
+      // never retires. Older instructions in MEM/WB finish normally.
       exmem_valid_q      <= 1'b0;
       exmem_ctrl_q       <= '0;
       exmem_alu_result_q <= 32'd0;
@@ -232,3 +329,4 @@ module core_top import rv32i_pkg::*; (
   );
 
 endmodule : core_top
+

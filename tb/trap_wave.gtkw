@@ -1,0 +1,26 @@
+[dumpfile] "dump.vcd"
+@28
+TOP.tb_core.dut.clk
+@22
+TOP.tb_core.dut.if_pc[31:0]
+TOP.tb_core.dut.idex_pc_q[31:0]
+@28
+TOP.tb_core.dut.exc_ex
+TOP.tb_core.dut.misaligned_ex
+@22
+TOP.tb_core.dut.ex_alu_result[31:0]
+@28
+TOP.tb_core.dut.stall_id
+TOP.tb_core.dut.jump_taken_ex
+TOP.tb_core.dut.redirect_ex
+@22
+TOP.tb_core.dut.redirect_target_ex[31:0]
+@28
+TOP.tb_core.dut.ifid_valid_q
+TOP.tb_core.dut.idex_valid_q
+TOP.tb_core.dut.exmem_valid_q
+TOP.tb_core.dut.wb_rd_we
+@24
+TOP.tb_core.dut.wb_rd_addr[4:0]
+@22
+TOP.tb_core.dut.wb_rd_data[31:0]
