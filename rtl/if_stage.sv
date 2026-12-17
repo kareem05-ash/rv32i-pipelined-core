@@ -1,5 +1,7 @@
 // ============================================================
 // if_stage.sv — Program counter + instruction fetch.
+// Phase 2: next PC comes from the branch predictor unless EX
+// redirects (mispredict / jump / trap), which has top priority.
 // ============================================================
 module if_stage (
     input  logic        clk,
@@ -7,6 +9,8 @@ module if_stage (
     input  logic        stall,          // Hold PC (from hazard_unit)
     input  logic        pc_sel_jump,    // 1 = redirect PC (from EX)
     input  logic [31:0] pc_jump_target,
+    input  logic        pred_taken,     // Phase 2: predictor says taken
+    input  logic [31:0] pred_target,    // Phase 2: predicted target
     output logic [31:0] pc_out,
     output logic [31:0] instr_out
 );
@@ -20,8 +24,9 @@ module if_stage (
   );
 
   always_comb begin
-    if (pc_sel_jump) pc_d = pc_jump_target;
-    else             pc_d = pc_q + 32'd4;
+    if (pc_sel_jump)     pc_d = pc_jump_target;   // EX correction wins
+    else if (pred_taken) pc_d = pred_target;      // predicted taken
+    else                 pc_d = pc_q + 32'd4;     // sequential
   end
 
   always_ff @(posedge clk or negedge rst_n) begin
