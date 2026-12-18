@@ -125,6 +125,12 @@ For `loc_tlb_thrash`: 512 loads and the final store all miss the TLB (513 x 5 = 
 
 The clock period is 10 ns. Waveforms were captured in GTKWave from `dump_cache.vcd`, `dump_tlb.vcd` and `dump.vcd`.
 
+The views can be regenerated with the scripts in `docs/phase3/wave/`:
+
+    make test_cache && gtkwave dump_cache.vcd -S docs/phase3/wave/cache.tcl
+    make test_tlb   && gtkwave dump_tlb.vcd   -S docs/phase3/wave/tlb.tcl
+    make test PROGRAM=tb/programs/loc_temporal.s MAX_CYCLES=50000 && gtkwave dump.vcd -S docs/phase3/wave/freeze.tcl
+
 **Figure 1: Cache miss stall, line fill, then hit (`tb_cache`, `dump_cache.vcd`)**
 
 ![Cache miss, fill and hit](images/cache/wave_cache_miss_fill_hit.png)

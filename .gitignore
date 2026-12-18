@@ -5,3 +5,7 @@ retire_log.txt
 golden_log.txt
 __pycache__/
 .DS_Store
+obj_dir/
+obj_dir_cache/
+obj_dir_tlb/
+*.vcd
