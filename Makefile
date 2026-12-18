@@ -26,6 +26,7 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/branch_predictor.sv \
            rtl/cache.sv \
            rtl/tlb.sv \
+		   rtl/ptw.sv \
            rtl/core_top.sv
 
 TB_SRCS  = tb/tb_core.sv
@@ -37,7 +38,7 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --top-module $(TOP_MODULE) \
          --Mdir $(BUILD_DIR)
 
-.PHONY: all build test assemble clean test_cache
+.PHONY: all build test assemble clean test_cache test_tlb bench
 
 test_cache:
 	$(VERILATOR) --binary --timing --trace --assert -Wall -Wno-fatal \
@@ -45,6 +46,13 @@ test_cache:
 	  --top-module tb_cache --Mdir obj_dir_cache \
 	  rtl/dmem.sv rtl/mem_backend.sv rtl/cache.sv tb/tb_cache.sv
 	./obj_dir_cache/Vtb_cache
+	
+test_tlb:
+	$(VERILATOR) --binary --timing --trace --assert -Wall -Wno-fatal \
+	  --timescale 1ns/1ps -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+	  --top-module tb_tlb --Mdir obj_dir_tlb \
+	  rtl/tlb.sv rtl/ptw.sv tb/tb_tlb.sv
+	./obj_dir_tlb/Vtb_tlb
 
 all: test
 
@@ -59,5 +67,8 @@ test: build
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
+bench: build
+	$(PYTHON) sw/bench.py
+
 clean:
-	rm -rf $(BUILD_DIR) obj_dir_cache *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) obj_dir_cache obj_dir_tlb *.vcd retire_log.txt golden_log.txt

@@ -37,7 +37,7 @@ module tb_cache;
   mem_backend #(.LATENCY(LATENCY)) u_mem (
       .clk(clk), .rst_n(rst_n),
       .req_valid(m_valid), .req_we(m_we), .req_addr(m_addr),
-      .req_wdata(m_wdata), .req_size(m_size),
+      .req_wdata(m_wdata), .req_size(m_size), .req_unsigned(1'b0),
       .resp_rdata(m_rdata), .resp_ready(m_ready)
   );
 

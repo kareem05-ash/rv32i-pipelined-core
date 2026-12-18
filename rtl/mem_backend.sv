@@ -16,6 +16,7 @@ module mem_backend #(
     input  logic [31:0] req_addr,
     input  logic [31:0] req_wdata,
     input  logic [1:0]  req_size,
+    input  logic        req_unsigned,
     output logic [31:0] resp_rdata,
     output logic        resp_ready
 );
@@ -38,7 +39,7 @@ module mem_backend #(
       .wdata      (req_wdata),
       .we         (req_valid && req_we && resp_ready),
       .size       (req_size),
-      .is_unsigned(1'b0),
+      .is_unsigned(req_unsigned),
       .rdata      (resp_rdata)
   );
 

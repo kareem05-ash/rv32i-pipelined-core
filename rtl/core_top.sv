@@ -4,11 +4,16 @@
 // Retirement is observed by tb/tb_core.sv via hierarchical
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
+//
+// Phase 3: a data-memory access that takes more than one cycle
+// (TLB walk / cache refill / slow backing memory) raises
+// mem_stall, which freezes IF, ID, EX and MEM.
 // ============================================================
 module core_top import rv32i_pkg::*; (
     input logic clk,
     input logic rst_n,
-    input logic static_pred   // Phase 2: 1 = static not-taken, 0 = BHT+BTB
+    input logic static_pred,  // Phase 2: 1 = static not-taken, 0 = BHT+BTB
+    input logic hier_en       // Phase 3: 1 = TLB + cache, 0 = direct to memory
 );
 
   // Phase 2: trap handler address. Must match --trap-vector passed
@@ -20,6 +25,7 @@ module core_top import rv32i_pkg::*; (
   logic        stall_if, stall_id, bubble_ex;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
+  logic        mem_stall;         // Phase 3: MEM access not finished
 
   // Phase 2: one redirect path for both control flow and traps.
   //   redirect_ex        = taken branch/jump  OR  exception in EX
@@ -53,7 +59,7 @@ module core_top import rv32i_pkg::*; (
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
-      .stall         (stall_if),
+      .stall         (stall_if || mem_stall),
       .pc_sel_jump   (redirect_ex),
       .pc_jump_target(redirect_target_ex),
       .pred_taken    (if_pred_taken),
@@ -81,7 +87,7 @@ module core_top import rv32i_pkg::*; (
       ifid_instr_q <= 32'h0000_0013;
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
-    end else if (!stall_id) begin
+    end else if (!stall_id && !mem_stall) begin   // Phase 3: freeze on mem_stall
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
       ifid_instr_q <= if_instr;
@@ -135,6 +141,8 @@ module core_top import rv32i_pkg::*; (
       idex_rd_addr_q  <= 5'd0;
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
+    end else if (mem_stall) begin
+      // Phase 3: hold (EX instruction waits for the MEM stage)
     end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
@@ -207,7 +215,10 @@ module core_top import rv32i_pkg::*; (
   assign halt_ahead = (exmem_valid_q && exmem_ctrl_q.is_ebreak) ||
                       (memwb_valid_q && memwb_ctrl_q.is_ebreak);
 
-  assign exc_ex = idex_valid_q && !halt_ahead &&
+  // Phase 3: all EX-stage events are suppressed while the pipeline is
+  // frozen, so a waiting instruction fires its redirect exactly once,
+  // in the cycle it really advances.
+  assign exc_ex = idex_valid_q && !mem_stall && !halt_ahead &&
                   (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || misaligned_ex);
 
   // ============== Phase 2: misprediction check in EX ==============
@@ -217,8 +228,9 @@ module core_top import rv32i_pkg::*; (
   //   - JAL/JALR: never predicted, so always redirect (same as before)
   assign correct_next_pc_ex   = jump_taken_ex     ? jump_target_ex     : idex_pc_q + 32'd4;
   assign predicted_next_pc_ex = idex_pred_taken_q ? idex_pred_target_q : idex_pc_q + 32'd4;
-  assign mispredict_ex = idex_valid_q && (correct_next_pc_ex != predicted_next_pc_ex);
-  assign branch_ex     = idex_valid_q && idex_ctrl_q.is_branch;
+  assign mispredict_ex = idex_valid_q && !mem_stall &&
+                         (correct_next_pc_ex != predicted_next_pc_ex);
+  assign branch_ex     = idex_valid_q && !mem_stall && idex_ctrl_q.is_branch;
 
   assign redirect_ex        = mispredict_ex || exc_ex;
   assign redirect_target_ex = exc_ex ? TRAP_VECTOR : correct_next_pc_ex;
@@ -236,6 +248,8 @@ module core_top import rv32i_pkg::*; (
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
+    end else if (mem_stall) begin
+      // Phase 3: hold (the access in MEM is still in flight)
     end else if (exc_ex) begin
       // Faulting instruction becomes a bubble: no reg write, no store,
       // never retires. Older instructions in MEM/WB finish normally.
@@ -260,11 +274,14 @@ module core_top import rv32i_pkg::*; (
 
   mem_stage mem_stage_inst (
       .clk       (clk),
+      .rst_n     (rst_n),
+      .hier_en   (hier_en),
       .valid     (exmem_valid_q),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
-      .mem_rdata (mem_rdata)
+      .mem_rdata (mem_rdata),
+      .mem_stall (mem_stall)
   );
 
   // ============== MEM/WB register ==============
@@ -273,6 +290,13 @@ module core_top import rv32i_pkg::*; (
   logic [31:0] memwb_alu_result_q, memwb_mem_rdata_q, memwb_pc4_q;
   logic [31:0] memwb_store_addr_q, memwb_store_data_q;
   logic [4:0]  memwb_rd_addr_q;
+
+  // Phase 3: while MEM is stalled this register is HELD (not bubbled) so the
+  // instruction in WB can still be forwarded to a consumer waiting in EX.
+  // memwb_repeat_q marks "already retired once" so it is not retired twice.
+  logic        memwb_repeat_q;
+  logic        memwb_retire;
+  assign memwb_retire = memwb_valid_q && !memwb_repeat_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -284,6 +308,9 @@ module core_top import rv32i_pkg::*; (
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
+      memwb_repeat_q      <= 1'b0;
+    end else if (mem_stall) begin
+      memwb_repeat_q      <= 1'b1;
     end else begin
       memwb_valid_q       <= exmem_valid_q;
       memwb_ctrl_q        <= exmem_ctrl_q;
@@ -293,6 +320,7 @@ module core_top import rv32i_pkg::*; (
       memwb_rd_addr_q     <= exmem_rd_addr_q;
       memwb_store_addr_q  <= exmem_alu_result_q;
       memwb_store_data_q  <= exmem_store_data_q;
+      memwb_repeat_q      <= 1'b0;
     end
   end
 
@@ -307,7 +335,7 @@ module core_top import rv32i_pkg::*; (
 
   assign wb_rd_addr = memwb_rd_addr_q;
   assign wb_rd_data = memwb_wb_data_q;
-  assign wb_rd_we   = memwb_valid_q && memwb_ctrl_q.reg_write;
+  assign wb_rd_we   = memwb_valid_q && memwb_ctrl_q.reg_write;  // re-writing the same value is harmless
 
   // ================= Hazard Unit =================
   hazard_unit hazard_unit_inst (
@@ -329,4 +357,3 @@ module core_top import rv32i_pkg::*; (
   );
 
 endmodule : core_top
-
