@@ -16,6 +16,7 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/alu.sv \
            rtl/imem.sv \
            rtl/dmem.sv \
+		   rtl/mem_backend.sv \
            rtl/if_stage.sv \
            rtl/id_stage.sv \
            rtl/ex_stage.sv \
@@ -36,7 +37,14 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --top-module $(TOP_MODULE) \
          --Mdir $(BUILD_DIR)
 
-.PHONY: all build test assemble clean
+.PHONY: all build test assemble clean test_cache
+
+test_cache:
+	$(VERILATOR) --binary --timing --trace --assert -Wall -Wno-fatal \
+	  --timescale 1ns/1ps -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+	  --top-module tb_cache --Mdir obj_dir_cache \
+	  rtl/dmem.sv rtl/mem_backend.sv rtl/cache.sv tb/tb_cache.sv
+	./obj_dir_cache/Vtb_cache
 
 all: test
 
@@ -52,4 +60,4 @@ assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) obj_dir_cache *.vcd retire_log.txt golden_log.txt
