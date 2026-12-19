@@ -356,4 +356,41 @@ module core_top import rv32i_pkg::*; (
       .bubble_ex      (bubble_ex)
   );
 
+  // ============================================================
+  // Phase 4 (bonus): simulation-only assertions + functional coverage.
+  // The probes below read internal state of the predictor, cache and TLB
+  // through hierarchical references; nothing here drives the core.
+  // ============================================================
+`ifndef SYNTHESIS
+  // ---- branch predictor probes ----
+  logic        ev_bp_fetch_hit, ev_bp_upd_hit;
+  logic [1:0]  ev_bp_upd_cnt;
+  assign ev_bp_fetch_hit = bp_inst.f_hit;
+  assign ev_bp_upd_hit   = bp_inst.u_hit;
+  assign ev_bp_upd_cnt   = bp_inst.cnt_q[bp_inst.u_idx];
+
+  // ---- TLB probes ----
+  logic        ev_tlb_hit, ev_tlb_walk, ev_tlb_refill, ev_tlb_full;
+  logic [7:0]  ev_tlb_match;
+  assign ev_tlb_hit    = mem_stage_inst.tlb_hit;
+  assign ev_tlb_walk   = mem_stage_inst.walk_req;
+  assign ev_tlb_refill = mem_stage_inst.refill_en;
+  assign ev_tlb_full   = &mem_stage_inst.u_tlb.valid_q;
+  assign ev_tlb_match  = mem_stage_inst.u_tlb.match;
+
+  // ---- data-cache probes (S_REFILL == 1'b1) ----
+  logic ev_c_refill, ev_c_req, ev_c_ld_hit, ev_c_ld_miss, ev_c_st_hit, ev_c_st_miss, ev_c_evict;
+  assign ev_c_refill  = 1'(mem_stage_inst.u_cache.state_q);
+  assign ev_c_req     = mem_stage_inst.c_req_valid && !ev_c_refill;
+  assign ev_c_ld_hit  = ev_c_req && !exmem_ctrl_q.mem_write &&  mem_stage_inst.u_cache.hit;
+  assign ev_c_ld_miss = ev_c_req && !exmem_ctrl_q.mem_write && !mem_stage_inst.u_cache.hit;
+  assign ev_c_st_hit  = ev_c_req &&  exmem_ctrl_q.mem_write && mem_stage_inst.u_cache.mem_resp_ready &&
+                        mem_stage_inst.u_cache.hit;
+  assign ev_c_st_miss = ev_c_req &&  exmem_ctrl_q.mem_write && mem_stage_inst.u_cache.mem_resp_ready &&
+                        !mem_stage_inst.u_cache.hit;
+  assign ev_c_evict   = ev_c_ld_miss && mem_stage_inst.u_cache.valid_q[mem_stage_inst.u_cache.idx];
+
+  core_checker #(.TRAP_VECTOR(TRAP_VECTOR)) u_checker (.*);
+`endif
+
 endmodule : core_top

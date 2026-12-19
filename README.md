@@ -39,6 +39,7 @@ rv32i-core/
 │   ├── branch_predictor.sv   # [Phase 2 STUB]
 │   ├── cache.sv              # [Phase 3 STUB]
 │   ├── tlb.sv                # [Phase 3 STUB]
+│   ├── core_checker.sv       # [Bonus] Assertions + functional coverage (sim only)
 │   └── core_top.sv           # Top-level 5-stage pipeline
 ├── tb/
 │   ├── tb_core.sv            # Verilator testbench (dumps dump.vcd & retire_log.txt)
@@ -49,7 +50,10 @@ rv32i-core/
 ├── sw/
 │   ├── asm.py                # Standalone RV32I assembler (.s -> .hex)
 │   ├── golden_model.py       # Reference RV32I simulator (Phases 0–3)
-│   └── run_test.py           # Cross-platform assemble + simulate + diff runner
+│   ├── run_test.py           # Cross-platform assemble + simulate + diff runner
+│   ├── regress.py            # [Bonus] All programs x 4 configs (+ random) vs golden model
+│   ├── fuzz.py               # [Bonus] Constrained-random program generator
+│   └── cov_report.py         # [Bonus] Merge + report functional coverage
 ├── docs/
 │   └── report_template.md    # Final report template (cover page, testbenches, AI usage)
 └── Makefile                  # Verilator 5 build & test targets
@@ -99,6 +103,15 @@ Write a `.s` file in `tb/programs/` ending with `ebreak`, then run:
 make test PROGRAM=tb/programs/my_test.s
 ```
 `sw/run_test.py` automatically assembles `.s` → `.hex`, runs your Verilator RTL simulation, runs `sw/golden_model.py`, and diffs `retire_log.txt` against `golden_log.txt`.
+
+### Bonus: Regression, Assertions & Coverage
+Assertions in `rtl/core_checker.sv` are always compiled in, so any test fails loudly if an invariant breaks.
+```bash
+make regress FUZZ=200     # every program x 4 configs + 200 random programs vs golden model
+make cov FUZZ=200         # same on the coverage build, then prints the coverage report
+make test PROGRAM=tb/programs/trap_ecall.s TRAP_VECTOR=0x100   # trap tests need the handler address
+```
+See `docs/phase4/phase4_report.md`.
 
 ### Inspect Waveforms (Required for Your Demo)
 Every run generates `dump.vcd` in the repository root:

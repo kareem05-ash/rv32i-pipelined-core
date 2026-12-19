@@ -98,6 +98,42 @@ module tb_core;
   logic [31:0] retire_pc;
   assign retire_pc = dut.memwb_pc4_q - 32'd4;
 
+  // ---------------- Phase 4: testbench-level checks ----------------
+  // (The per-cycle pipeline invariants live in rtl/core_checker.sv.)
+  //
+  // Liveness: with the slowest legal memory access (TLB walk + cache refill,
+  // about 25 cycles) something must retire at least every PROGRESS_LIMIT
+  // cycles, otherwise the pipeline is deadlocked or live-locked.
+  localparam int PROGRESS_LIMIT = 200;
+  int idle_cycles;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      idle_cycles <= 0;
+    end else if (dut.memwb_retire) begin
+      idle_cycles <= 0;
+    end else begin
+      idle_cycles <= idle_cycles + 1;
+      assert (idle_cycles < PROGRESS_LIMIT)
+        else $error("tb_core: no instruction retired for %0d cycles (deadlock / livelock)", PROGRESS_LIMIT);
+    end
+  end
+
+  // Retirement sanity: retired PCs are word aligned and inside instruction memory;
+  // at most one instruction retires per cycle, so cycles >= retired instructions.
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      // in reset: nothing retires
+    end else if (dut.memwb_retire) begin
+      assert (retire_pc[1:0] == 2'b00)
+        else $error("tb_core: retired a misaligned PC 0x%08h", retire_pc);
+      assert (retire_pc < 32'd16384)
+        else $error("tb_core: retired PC 0x%08h outside instruction memory", retire_pc);
+      assert (cycle_count + 1 >= instret)
+        else $error("tb_core: more retirements (%0d) than cycles (%0d)", instret, cycle_count);
+    end
+  end
+
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       // Held in reset: no trace logging
